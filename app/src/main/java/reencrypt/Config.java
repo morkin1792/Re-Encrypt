@@ -237,12 +237,19 @@ public class Config {
         logWriter.flush();
     }
 
+    /** Enabled patterns for one direction of HTTP traffic. */
     public CapturePattern[] getActivePatterns(boolean isRequest) {
+        return getActivePatterns(isRequest, false);
+    }
+
+    /** Enabled patterns for one direction of HTTP or WebSocket traffic ({@code isRequest} = client to server). */
+    public CapturePattern[] getActivePatterns(boolean isRequest, boolean websocket) {
         ArrayList<CapturePattern> result = new ArrayList<>();
         for (var pattern : patterns) {
-            if (pattern.isRequest() == isRequest && pattern.isEnabled()) {
-                result.add(pattern);
+            if (pattern.isRequest() != isRequest || !pattern.isEnabled() || pattern.isWebSocket() != websocket) {
+                continue;
             }
+            result.add(pattern);
         }
         return result.toArray(new CapturePattern[0]);
     }
@@ -573,7 +580,10 @@ public class Config {
         return patterns;
     }
 
-    /** Only the patterns for one direction, keeping their relative order. */
+    /**
+     * Only the patterns for one direction, HTTP and WebSocket alike, keeping their relative order. Not
+     * for runtime matching: use {@link #getActivePatterns(boolean, boolean)}.
+     */
     public ArrayList<CapturePattern> getPatterns(boolean isRequest) {
         ArrayList<CapturePattern> result = new ArrayList<>();
         for (CapturePattern pattern : patterns) {

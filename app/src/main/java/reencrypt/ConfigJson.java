@@ -159,6 +159,7 @@ public class ConfigJson {
         JsonObject node = new JsonObject();
         addString(node, "name", nullToEmpty(pattern.name));
         addBoolean(node, "isRequest", pattern.isRequest);
+        addBoolean(node, "isWebSocket", pattern.isWebSocket);
         if (!forExport) {
             // In a file the enabled state is the importer's decision ("Enable imported patterns"),
             // so an exchange file carries no opinion about it. Persistence still needs it.
@@ -232,6 +233,14 @@ public class ConfigJson {
                 string(node, "patternInput", ""));
 
         pattern.setRequest(bool(node, "isRequest", CapturePattern.DEFAULT_IS_REQUEST));
+        // Absent in anything written before WebSocket support, which was all HTTP.
+        boolean webSocket = bool(node, "isWebSocket", CapturePattern.DEFAULT_IS_WEBSOCKET);
+        if (webSocket && patternType.isHttpOnly()) {
+            errors.add("Pattern \"" + name + "\": " + patternType.getDisplayName()
+                    + " does not exist in a WebSocket message.");
+            return null;
+        }
+        pattern.setWebSocket(webSocket);
         pattern.engineId = string(node, "engineId", null);
         if (node.has("engineParams") && node.get("engineParams").isJsonObject()) {
             HashMap<String, String> params = new HashMap<>();

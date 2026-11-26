@@ -12,8 +12,10 @@ import javax.swing.JTextArea;
 import javax.swing.ScrollPaneConstants;
 
 import burp.api.montoya.ui.Selection;
+import burp.api.montoya.ui.editor.Editor;
 import burp.api.montoya.ui.editor.HttpRequestEditor;
 import burp.api.montoya.ui.editor.HttpResponseEditor;
+import burp.api.montoya.ui.editor.WebSocketMessageEditor;
 import reencrypt.CapturePattern;
 import burp.api.montoya.http.message.responses.HttpResponse;
 import burp.api.montoya.http.HttpService;
@@ -22,9 +24,11 @@ import burp.api.montoya.core.ByteArray;
 
 public class RequestResponseEditor {
     CapturePattern pattern;
+    // Exactly one of the three typed editors is set; `editor` is that same one, for the shared calls.
     HttpRequestEditor httpRequestEditor;
     HttpResponseEditor httpResponseEditor;
-    boolean isResponse;
+    WebSocketMessageEditor webSocketEditor;
+    Editor editor;
     int size;
 
     // Alert state
@@ -42,21 +46,26 @@ public class RequestResponseEditor {
     private static final Font ALERT_FONT = new Font("Hack", Font.BOLD, 13);
 
     public RequestResponseEditor(HttpRequestEditor httpRequestEditor) {
+        this((Editor) httpRequestEditor);
         this.httpRequestEditor = httpRequestEditor;
-        this.isResponse = false;
-        this.size = 0;
-        this.alertArea = createAlertArea();
-        this.alertScrollPane = createAlertScrollPane(alertArea);
-        this.wrapperPanel = createWrapperPanel(httpRequestEditor.uiComponent());
     }
 
     public RequestResponseEditor(HttpResponseEditor httpResponseEditor) {
+        this((Editor) httpResponseEditor);
         this.httpResponseEditor = httpResponseEditor;
-        this.isResponse = true;
+    }
+
+    public RequestResponseEditor(WebSocketMessageEditor webSocketEditor) {
+        this((Editor) webSocketEditor);
+        this.webSocketEditor = webSocketEditor;
+    }
+
+    private RequestResponseEditor(Editor editor) {
+        this.editor = editor;
         this.size = 0;
         this.alertArea = createAlertArea();
         this.alertScrollPane = createAlertScrollPane(alertArea);
-        this.wrapperPanel = createWrapperPanel(httpResponseEditor.uiComponent());
+        this.wrapperPanel = createWrapperPanel(editor.uiComponent());
     }
 
     private JTextArea createAlertArea() {
@@ -134,15 +143,15 @@ public class RequestResponseEditor {
     }
 
     public Component editorComponent() {
-        return isResponse ? httpResponseEditor.uiComponent() : httpRequestEditor.uiComponent();
+        return editor.uiComponent();
     }
 
     public boolean isModified() {
-        return isResponse ? httpResponseEditor.isModified() : httpRequestEditor.isModified();
+        return editor.isModified();
     }
 
     public int caretPosition() {
-        return isResponse ? httpResponseEditor.caretPosition() : httpRequestEditor.caretPosition();
+        return editor.caretPosition();
     }
 
     public void setCaretPosition(int position) {
@@ -151,11 +160,7 @@ public class RequestResponseEditor {
         if (position > size) {
             position = size;
         }
-        if (isResponse) {
-            httpResponseEditor.setCaretPosition(position);
-        } else {
-            httpRequestEditor.setCaretPosition(position);
-        }
+        editor.setCaretPosition(position);
     }
 
     public void setPattern(CapturePattern pattern) {
@@ -182,7 +187,9 @@ public class RequestResponseEditor {
     }
 
     public void setBytes(HttpService httpService, byte[] data) {
-        if (isResponse) {
+        if (webSocketEditor != null) {
+            webSocketEditor.setContents(ByteArray.byteArray(data));
+        } else if (httpResponseEditor != null) {
             httpResponseEditor.setResponse(HttpResponse.httpResponse(ByteArray.byteArray(data)));
         } else {
             httpRequestEditor.setRequest(HttpRequest.httpRequest(httpService, ByteArray.byteArray(data)));
@@ -191,7 +198,9 @@ public class RequestResponseEditor {
     }
 
     public byte[] getBytes() {
-        if (isResponse) {
+        if (webSocketEditor != null) {
+            return webSocketEditor.getContents().getBytes();
+        } else if (httpResponseEditor != null) {
             return httpResponseEditor.getResponse().toByteArray().getBytes();
         } else {
             return httpRequestEditor.getRequest().toByteArray().getBytes();
@@ -199,6 +208,6 @@ public class RequestResponseEditor {
     }
 
     public Optional<Selection> selection() {
-        return isResponse ? httpResponseEditor.selection() : httpRequestEditor.selection();
+        return editor.selection();
     }
 }

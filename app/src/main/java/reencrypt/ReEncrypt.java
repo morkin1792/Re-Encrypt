@@ -278,13 +278,23 @@ public class ReEncrypt {
         return slowRegexes.contains(regex);
     }
 
-    public static int[] searchPattern(String regex, byte[] text) throws PatternException {
+    /**
+     * The capture span in {@code content}, as <b>byte</b> offsets - the callers splice bytes with them.
+     * ISO-8859-1 maps each byte to one char, so a match index is a byte index; decoding as UTF-8 made
+     * every multi-byte character before the ciphertext shift the splice (WebSocket text is always UTF-8).
+     */
+    public static int[] searchPattern(String regex, byte[] content) throws PatternException {
+        return searchPattern(regex, new String(content, java.nio.charset.StandardCharsets.ISO_8859_1));
+    }
+
+    /** The capture span in {@code text}, as char offsets into that string. */
+    public static int[] searchPattern(String regex, String text) throws PatternException {
         long startedAt = System.nanoTime();
-        Matcher matcher = Pattern.compile(regex).matcher(new String(text));
+        Matcher matcher = Pattern.compile(regex).matcher(text);
         boolean found = matcher.find();
         long elapsed = (System.nanoTime() - startedAt) / 1_000_000;
         if (elapsed >= SLOW_MATCH_MILLIS && slowRegexes.add(regex)) {
-            System.out.println("[!] Slow capture regex: " + elapsed + " ms on a " + text.length
+            System.out.println("[!] Slow capture regex: " + elapsed + " ms on a " + text.length()
                     + " byte message. Anchor it on a literal prefix, or make the quantifiers possessive"
                     + " (e.g. {20,}+), otherwise it will keep stalling every tool that uses it: " + regex);
         }
@@ -299,7 +309,8 @@ public class ReEncrypt {
         int[] indexes = searchPattern(pattern.getCaptureRegex(), content);
         int beginIndex = indexes[0];
         int endIndex = indexes[1];
-        String cipherText = new String(content).substring(beginIndex, endIndex);
+        String cipherText = new String(Arrays.copyOfRange(content, beginIndex, endIndex),
+                java.nio.charset.StandardCharsets.UTF_8);
         OperationResult commandOutput = decryptWithCache(pattern, cipherText);
         if (pattern.shouldSaveToLog() && !commandOutput.isFailed()) {
             logData.update(cipherText, commandOutput.getOutput(), pattern.getName(), "Decrypt");

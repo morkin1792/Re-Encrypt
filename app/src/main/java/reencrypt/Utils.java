@@ -16,6 +16,16 @@ import net.openhft.hashing.LongHashFunction;
 
 public class Utils {
 
+    /** The request's URL, or null when it has none Burp can build (no service, malformed request line). */
+    public static String urlOf(burp.api.montoya.http.message.requests.HttpRequest request) {
+        try {
+            return request == null ? null : request.url();
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+
     public static long getHash(byte[] data) {
         // XXH3 - fast 64-bit non-cryptographic hash
         return LongHashFunction.xx3().hashBytes(data);

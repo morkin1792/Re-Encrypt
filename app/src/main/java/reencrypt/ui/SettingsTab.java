@@ -106,6 +106,8 @@ public class SettingsTab {
     private AutoLoader autoLoader;
     private char currentSplitDelimiter; // delimiter of the split currently shown, or '\0'
     private String analyzeUrl; // URL the analyzer's content came from, for seeding a pattern's target
+    // Set when the analyzer holds a WebSocket message, so "Create pattern" starts on the matching choice.
+    private boolean analyzeWebSocket, analyzeServerFrame;
     private javax.swing.Timer autoLoadStatusTimer;
     /**
      * Re-reads the payload-processor dropdown, its warning and its test sample. Set when the Intruder
@@ -389,7 +391,7 @@ public class SettingsTab {
             return;
         }
         // Default the location to whatever the editor is showing; seed a Custom Regex from the selection.
-        boolean isRequest = analyzeEditor == null || !analyzeEditor.isShowingResponse();
+        boolean isRequest = !analyzeServerFrame && (analyzeEditor == null || !analyzeEditor.isShowingResponse());
         String seedRegex = null;
         if (analyzeEditor != null) {
             seedRegex = partTotal > 1
@@ -397,7 +399,7 @@ public class SettingsTab {
                     : analyzeEditor.getCaptureRegex();
         }
         String seedName = config.generateUniqueName("Analyzed pattern");
-        CapturePattern r = createOrEditPatternPopup(null, isRequest, s.getEngineId(), s.getEngineParams(),
+        CapturePattern r = createOrEditPatternPopup(null, isRequest, analyzeWebSocket, s.getEngineId(), s.getEngineParams(),
                 s.getDecCommand(), s.getEncCommand(), seedRegex,
                 seedName, seedTarget());
         if (r != null) {
@@ -475,6 +477,8 @@ public class SettingsTab {
         SwingUtilities.invokeLater(() -> {
             showAnalyzeWindow();
             analyzeUrl = url;
+            analyzeWebSocket = false;
+            analyzeServerFrame = false;
             if (analyzeEditor != null) {
                 analyzeEditor.setContent(requestText, hasResponse, responseText);
             }
@@ -483,9 +487,23 @@ public class SettingsTab {
 
     /** Entry point for a pasted/selected ciphertext string. */
     public void analyzePasted(String text, String url) {
+        analyzePasted(text, url, false, false);
+    }
+
+    /**
+     * Entry point for a WebSocket message (or a selection in one). A message has no headers, so it is
+     * analysed like pasted text; "Create pattern" then starts on the WebSocket direction it came from.
+     */
+    public void analyzeWebSocketMessage(String text, String url, boolean serverFrame) {
+        analyzePasted(text, url, true, serverFrame);
+    }
+
+    private void analyzePasted(String text, String url, boolean webSocket, boolean serverFrame) {
         SwingUtilities.invokeLater(() -> {
             showAnalyzeWindow();
             analyzeUrl = url;
+            analyzeWebSocket = webSocket;
+            analyzeServerFrame = serverFrame;
             if (analyzeEditor != null) {
                 analyzeEditor.setPastedContent(text);
             }
@@ -532,7 +550,7 @@ public class SettingsTab {
             patternModel.setRowCount(0);
             for (CapturePattern p : config.getPatterns()) {
                 patternModel.addRow(new Object[] { p.isEnabled(), p.getName(),
-                        p.isRequest() ? "Request" : "Response", p.getCaptureRegex(), scopeDisplay(p),
+                        p.locationDisplay(), p.getCaptureRegex(), scopeDisplay(p),
                         p.shouldPatchProxy() ? "Yes" : "No", configDisplay(p) });
             }
         } finally {
@@ -1287,11 +1305,12 @@ public class SettingsTab {
 
 
     private CapturePattern createOrEditPatternPopup(boolean isRequest) {
-        return createOrEditPatternPopup(null, isRequest, null, null, null, null, null, null, null);
+        return createOrEditPatternPopup(null, isRequest, false, null, null, null, null, null, null, null);
     }
 
     private CapturePattern createOrEditPatternPopup(CapturePattern existingPattern, boolean isRequest) {
-        return createOrEditPatternPopup(existingPattern, isRequest, null, null, null, null, null, null, null);
+        return createOrEditPatternPopup(existingPattern, isRequest, existingPattern.isWebSocket(), null, null, null,
+                null, null, null, null);
     }
 
     /**
@@ -1307,7 +1326,7 @@ public class SettingsTab {
      * @return the built pattern + chosen location, or null if cancelled
      */
     private CapturePattern createOrEditPatternPopup(CapturePattern existingPattern, boolean isRequest,
-            String seedEngineId, HashMap<String, String> seedEngineParams, String seedDecCommand,
+            boolean websocket, String seedEngineId, HashMap<String, String> seedEngineParams, String seedDecCommand,
             String seedEncCommand, String seedCaptureRegex, String seedName, String seedTarget) {
         CapturePattern pattern = null;
 
@@ -1324,19 +1343,21 @@ public class SettingsTab {
         patternLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
         panel.add(patternLabel);
 
-        // Location (Request / Response) — right under the question, before the type dropdown
-        JPanel locationRow = new JPanel();
-        locationRow.setLayout(new BoxLayout(locationRow, BoxLayout.X_AXIS));
+        // Location — right under the question, before the type dropdown. One choice of four: a pattern
+        // is for HTTP or for WebSocket traffic, and one direction of it.
+        JPanel locationRow = new JPanel(new java.awt.GridLayout(2, 2, 18, 0));
         locationRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-        JRadioButton requestRadio = new JRadioButton("Request", isRequest);
-        JRadioButton responseRadio = new JRadioButton("Response", !isRequest);
+        JRadioButton requestRadio = new JRadioButton(CapturePattern.HTTP_REQUEST, isRequest && !websocket);
+        JRadioButton responseRadio = new JRadioButton(CapturePattern.HTTP_RESPONSE, !isRequest && !websocket);
+        JRadioButton wsToServerRadio = new JRadioButton(CapturePattern.WS_TO_SERVER, isRequest && websocket);
+        JRadioButton wsToClientRadio = new JRadioButton(CapturePattern.WS_TO_CLIENT, !isRequest && websocket);
         ButtonGroup locationGroup = new ButtonGroup();
-        locationGroup.add(requestRadio);
-        locationGroup.add(responseRadio);
-        locationRow.add(requestRadio);
-        locationRow.add(Box.createHorizontalStrut(18));
-        locationRow.add(responseRadio);
-        locationRow.add(Box.createHorizontalGlue());
+        for (JRadioButton radio : new JRadioButton[] { requestRadio, responseRadio, wsToServerRadio,
+                wsToClientRadio }) {
+            locationGroup.add(radio);
+            locationRow.add(radio);
+        }
+        locationRow.setMaximumSize(locationRow.getPreferredSize());
         panel.add(locationRow);
         panel.add(Box.createVerticalStrut(5));
 
@@ -1344,7 +1365,7 @@ public class SettingsTab {
         patternRow.setLayout(new BoxLayout(patternRow, BoxLayout.X_AXIS));
         patternRow.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        JComboBox<String> patternTypeCombo = new JComboBox<>(PatternType.getDisplayNames());
+        JComboBox<String> patternTypeCombo = new JComboBox<>(PatternType.getDisplayNames(websocket));
         patternTypeCombo.setMaximumSize(new Dimension(250, 30));
         patternRow.add(patternTypeCombo);
         patternRow.add(Box.createHorizontalStrut(10));
@@ -1407,6 +1428,25 @@ public class SettingsTab {
             }
             panel.revalidate();
         });
+
+        // A WebSocket message has no headers or form body, and its "body" is the whole message, so the
+        // capture types follow the choice above. The selected type survives the switch where it exists.
+        boolean[] shownForWebSocket = { websocket };
+        java.awt.event.ActionListener syncCaptureTypes = e -> {
+            boolean ws = wsToServerRadio.isSelected() || wsToClientRadio.isSelected();
+            if (ws == shownForWebSocket[0]) {
+                return;
+            }
+            shownForWebSocket[0] = ws;
+            PatternType selected = PatternType.fromDisplayName((String) patternTypeCombo.getSelectedItem());
+            patternTypeCombo.setModel(new javax.swing.DefaultComboBoxModel<>(PatternType.getDisplayNames(ws)));
+            patternTypeCombo.setSelectedItem(
+                    (ws && selected.isHttpOnly() ? PatternType.PARAMETER_JSON : selected).getDisplayName(ws));
+        };
+        for (JRadioButton radio : new JRadioButton[] { requestRadio, responseRadio, wsToServerRadio,
+                wsToClientRadio }) {
+            radio.addActionListener(syncCaptureTypes);
+        }
 
         // === Target Scope Section (horizontal layout) ===
         JLabel scopeLabel = new JLabel("What is the target scope?");
@@ -1676,7 +1716,7 @@ public class SettingsTab {
             }
 
             // Set pattern type and input from stored values
-            patternTypeCombo.setSelectedItem(existingPattern.getPatternType().getDisplayName());
+            patternTypeCombo.setSelectedItem(existingPattern.getPatternType().getDisplayName(websocket));
             patternInputField.setText(existingPattern.getPatternInput());
             String urlRegex = existingPattern.getURLTargetRegex();
             // Parse scope
@@ -1734,7 +1774,11 @@ public class SettingsTab {
                 scopeInputPanel.setVisible(true);
             }
             // Seed the capture as a Custom Regex built from the analyzed selection
-            if (seedCaptureRegex != null) {
+            if (websocket && "".equals(seedCaptureRegex)) {
+                // The analyzer returns "" when the ciphertext is the whole content: for a WebSocket
+                // message that is exactly Whole Message.
+                patternTypeCombo.setSelectedItem(PatternType.WHOLE_MESSAGE);
+            } else if (seedCaptureRegex != null) {
                 patternTypeCombo.setSelectedItem(PatternType.CUSTOM_REGEX.getDisplayName());
                 patternInputField.setText(seedCaptureRegex);
             }
@@ -1779,8 +1823,9 @@ public class SettingsTab {
                 continue;
             }
 
-            // Chosen location from the radio (may differ from the initial value on edit)
-            boolean chosenIsRequest = requestRadio.isSelected();
+            // Chosen location from the radios (may differ from the initial value on edit)
+            boolean chosenIsRequest = requestRadio.isSelected() || wsToServerRadio.isSelected();
+            boolean chosenWebSocket = wsToServerRadio.isSelected() || wsToClientRadio.isSelected();
 
             // Build scope from dropdown selection
             String scopeSelection = (String) scopeTypeCombo.getSelectedItem();
@@ -1837,6 +1882,7 @@ public class SettingsTab {
             }
             pattern.setDetectGarbage(dontCacheGarbageCheckbox.isSelected());
             pattern.setRequest(chosenIsRequest);
+            pattern.setWebSocket(chosenWebSocket);
             return pattern;
         }
     }

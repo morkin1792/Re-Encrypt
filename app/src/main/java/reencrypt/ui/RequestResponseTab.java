@@ -46,7 +46,10 @@ public class RequestResponseTab {
     private String cachedMethod, cachedUrl;
     private HttpService cachedHttpService;
     private int renderedPatternsVersion = -1;
-    private boolean isRequest;
+    // Not final: a WebSocket tab shows frames of both directions, so it follows each frame's.
+    protected boolean isRequest;
+    // WebSocket frames: the content is the bare payload, with no HTTP headers around it.
+    private final boolean websocket;
     private ReEncrypt reEncrypt;
     private boolean readOnly;
     private int tabbedPaneLastSelectedIndex, cachedCaretPosition;
@@ -54,6 +57,12 @@ public class RequestResponseTab {
 
     public RequestResponseTab(boolean isRequest, MontoyaApi api, ReEncrypt reEncrypt, boolean readOnly,
             ToolType toolType) {
+        this(isRequest, api, reEncrypt, readOnly, toolType, false);
+    }
+
+    protected RequestResponseTab(boolean isRequest, MontoyaApi api, ReEncrypt reEncrypt, boolean readOnly,
+            ToolType toolType, boolean websocket) {
+        this.websocket = websocket;
         this.isRequest = isRequest;
         this.api = api;
         this.reEncrypt = reEncrypt;
@@ -93,9 +102,7 @@ public class RequestResponseTab {
         tabbedPane.removeAll();
 
         ArrayList<RequestResponseEditor> newEditorsList = new ArrayList<>();
-        CapturePattern[] patterns = reEncrypt.getConfig().getActivePatterns(isRequest);
-
-        for (CapturePattern pattern : patterns) {
+        for (CapturePattern pattern : activePatterns()) {
             // Try to reuse existing editor for this pattern, to keep the alerts
             RequestResponseEditor editorToUse = null;
             for (RequestResponseEditor existing : editors) {
@@ -108,7 +115,12 @@ public class RequestResponseTab {
 
             if (editorToUse == null) {
                 // Create new editor if not found
-                if (isRequest) {
+                if (websocket) {
+                    editorToUse = readOnly
+                            ? new RequestResponseEditor(
+                                    api.userInterface().createWebSocketMessageEditor(EditorOptions.READ_ONLY))
+                            : new RequestResponseEditor(api.userInterface().createWebSocketMessageEditor());
+                } else if (isRequest) {
                     if (!readOnly) {
                         editorToUse = new RequestResponseEditor(api.userInterface().createHttpRequestEditor());
                     } else {
@@ -131,7 +143,10 @@ public class RequestResponseTab {
         // Update the main list
         this.editors = newEditorsList;
         if (reEncrypt.getConfig().isPrintEditorEnabled(isRequest)) {
-            if (isRequest) {
+            if (websocket) {
+                printEditor = new RequestResponseEditor(
+                        api.userInterface().createWebSocketMessageEditor(EditorOptions.READ_ONLY));
+            } else if (isRequest) {
                 printEditor = new RequestResponseEditor(
                         api.userInterface().createHttpRequestEditor(EditorOptions.READ_ONLY));
             } else {
@@ -280,10 +295,15 @@ public class RequestResponseTab {
             content = requestResponse.response().toByteArray().getBytes();
         }
 
+        return isEnabledFor(url, content);
+    }
+
+    /** True when an active pattern targets {@code url} and finds its ciphertext in {@code content}. */
+    protected boolean isEnabledFor(String url, byte[] content) {
         this.cachedContentFromIsEnabledFor = content;
         this.cachedURLFromIsEnabledFor = url;
 
-        for (var pattern : reEncrypt.getConfig().getActivePatterns(isRequest)) {
+        for (var pattern : activePatterns()) {
             try {
                 if (pattern.isTarget(url, api)) {
                     ReEncrypt.searchPattern(pattern.getCaptureRegex(), content);
@@ -294,6 +314,10 @@ public class RequestResponseTab {
             }
         }
         return false;
+    }
+
+    private CapturePattern[] activePatterns() {
+        return reEncrypt.getConfig().getActivePatterns(isRequest, websocket);
     }
 
     /** What the failing search actually ran against, so a stale or unexpected message is obvious. */
@@ -440,7 +464,9 @@ public class RequestResponseTab {
         // and Burp will not parse the message. Correcting it can move bytes, so shift any highlight
         // span that sits after the edit.
         int[] shift = new int[2]; // {offsetWhereBytesChanged, delta}
-        printEditorContent = ReEncrypt.fixContentLength(printEditorContent, shift);
+        if (!websocket) { // a WebSocket message (e.g. STOMP) may carry a content-length of its own
+            printEditorContent = ReEncrypt.fixContentLength(printEditorContent, shift);
+        }
         if (shift[1] != 0) {
             for (int[] span : highlightSpans) {
                 if (span[0] >= shift[0]) {

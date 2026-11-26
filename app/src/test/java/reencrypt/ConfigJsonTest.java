@@ -168,7 +168,7 @@ class ConfigJsonTest {
         // Custom command mode: the file says so outright instead of leaving the reader to infer it.
         assertTrue(json.contains("\"engineId\": null"), json);
         assertTrue(json.contains("\"engineParams\": {}"), json);
-        for (String field : new String[] { "name", "isRequest", "patchProxy", "patternType", "patternInput",
+        for (String field : new String[] { "name", "isRequest", "isWebSocket", "patchProxy", "patternType", "patternInput",
                 "captureRegex", "decCommand", "encCommand", "useCacheSystem", "saveToLog", "detectGarbage",
                 "useProjectScope", "urlTargetRegex" }) {
             assertTrue(json.contains("\"" + field + "\""), "missing " + field);

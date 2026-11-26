@@ -64,7 +64,7 @@ public class CiphertextLocator {
         if (isHttpMessage && config != null) {
             for (CapturePattern p : config.getActivePatterns(true)) {
                 try {
-                    return ReEncrypt.searchPattern(p.getCaptureRegex(), messageText.getBytes());
+                    return ReEncrypt.searchPattern(p.getCaptureRegex(), messageText);
                 } catch (Exception e) {
                     // pattern not found in this message — try the next one
                 }

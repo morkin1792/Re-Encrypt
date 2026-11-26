@@ -17,6 +17,7 @@ public class CapturePattern {
     public static final boolean DEFAULT_DETECT_GARBAGE = true;
     public static final boolean DEFAULT_USE_PROJECT_SCOPE = false;
     public static final boolean DEFAULT_IS_REQUEST = true;
+    public static final boolean DEFAULT_IS_WEBSOCKET = false;
 
     boolean enabled, patchProxy, useCacheSystem, saveToLog, useProjectScope;
     String name;
@@ -33,6 +34,8 @@ public class CapturePattern {
     // Which half of the exchange this pattern applies to. Patterns live in one ordered list, so this
     // is a field rather than a separate list per direction.
     boolean isRequest = DEFAULT_IS_REQUEST;
+    // HTTP or WebSocket traffic, never both. For WebSocket messages, isRequest means client -> server.
+    boolean isWebSocket = DEFAULT_IS_WEBSOCKET;
 
     public CapturePattern(String name, String captureRegex, String urlTargetRegex, String decCommand, String encCommand,
             boolean enabled, boolean patchProxy, boolean useCacheSystem, boolean saveToLog, boolean useProjectScope,
@@ -74,6 +77,35 @@ public class CapturePattern {
 
     public void setRequest(boolean isRequest) {
         this.isRequest = isRequest;
+    }
+
+    public boolean isWebSocket() {
+        return isWebSocket;
+    }
+
+    /**
+     * A WebSocket message is a bare payload with no headers, so Whole Body (shown as "Whole Message")
+     * captures all of it rather than what follows the blank line ending HTTP headers. This is the one
+     * place that rule lives: the dialog, imports, auto-load and stored configs all come through here.
+     */
+    public void setWebSocket(boolean isWebSocket) {
+        this.isWebSocket = isWebSocket;
+        if (patternType == PatternType.WHOLE_BODY) {
+            captureRegex = isWebSocket ? WHOLE_FRAME_REGEX : PatternType.WHOLE_BODY.buildRegex("");
+        }
+    }
+
+    public static final String HTTP_REQUEST = "HTTP request";
+    public static final String HTTP_RESPONSE = "HTTP response";
+    public static final String WS_TO_SERVER = "WebSocket client → server";
+    public static final String WS_TO_CLIENT = "WebSocket server → client";
+
+    /** Where the pattern captures from, in the words of the pattern dialog's choices. */
+    public String locationDisplay() {
+        if (isWebSocket) {
+            return isRequest ? WS_TO_SERVER : WS_TO_CLIENT;
+        }
+        return isRequest ? HTTP_REQUEST : HTTP_RESPONSE;
     }
 
     public boolean isEnabled() {
@@ -166,6 +198,9 @@ public class CapturePattern {
         return engineParams;
     }
 
+    /** Whole Body on a WebSocket message; see {@link #setWebSocket(boolean)}. */
+    static final String WHOLE_FRAME_REGEX = "(?s)(.+)";
+
     public CapturePattern clone() {
         CapturePattern cloned = new CapturePattern(name, captureRegex, urlTargetRegex, decCommand, encCommand, enabled,
                 patchProxy, useCacheSystem, saveToLog, useProjectScope, patternType, patternInput);
@@ -173,6 +208,7 @@ public class CapturePattern {
         cloned.engineParams = this.engineParams != null ? new HashMap<>(this.engineParams) : null;
         cloned.detectGarbage = this.detectGarbage;
         cloned.isRequest = this.isRequest;
+        cloned.isWebSocket = this.isWebSocket;
         return cloned;
     }
 }

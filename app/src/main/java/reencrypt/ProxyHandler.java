@@ -14,9 +14,22 @@ import burp.api.montoya.proxy.http.ProxyRequestToBeSentAction;
 import burp.api.montoya.proxy.http.ProxyResponseHandler;
 import burp.api.montoya.proxy.http.ProxyResponseReceivedAction;
 import burp.api.montoya.proxy.http.ProxyResponseToBeSentAction;
+import burp.api.montoya.proxy.websocket.BinaryMessageReceivedAction;
+import burp.api.montoya.proxy.websocket.BinaryMessageToBeSentAction;
+import burp.api.montoya.proxy.websocket.InterceptedBinaryMessage;
+import burp.api.montoya.proxy.websocket.InterceptedTextMessage;
+import burp.api.montoya.proxy.websocket.ProxyMessageHandler;
+import burp.api.montoya.proxy.websocket.ProxyWebSocketCreation;
+import burp.api.montoya.proxy.websocket.ProxyWebSocketCreationHandler;
+import burp.api.montoya.proxy.websocket.TextMessageReceivedAction;
+import burp.api.montoya.proxy.websocket.TextMessageToBeSentAction;
+import burp.api.montoya.websocket.Direction;
 import reencrypt.exception.PatternException;
 
-public class ProxyHandler implements ProxyRequestHandler, ProxyResponseHandler {
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+
+public class ProxyHandler implements ProxyRequestHandler, ProxyResponseHandler, ProxyWebSocketCreationHandler {
 
     ReEncrypt reEncrypt;
     MontoyaApi api;
@@ -88,9 +101,75 @@ public class ProxyHandler implements ProxyRequestHandler, ProxyResponseHandler {
         return ProxyResponseToBeSentAction.continueWith(responseToBeSent);
     }
 
+    /**
+     * "Patch proxy" for WebSocket frames, both directions. Like HTTP, frames are patched on their way
+     * out of the proxy, after any manual intercept. Text and binary frames go through the same byte
+     * path; the patterns' regexes read a binary frame as text, as they do an HTTP body.
+     */
+    @Override
+    public void handleWebSocketCreation(ProxyWebSocketCreation creation) {
+        String url = Utils.urlOf(creation.upgradeRequest());
+        if (url == null) {
+            api.logging().raiseErrorEvent(App.name + ": WebSocket upgrade request has no usable URL;"
+                    + " Patch proxy is off for this socket.");
+            return;
+        }
+        creation.proxyWebSocket().registerProxyMessageHandler(new ProxyMessageHandler() {
+            @Override
+            public TextMessageReceivedAction handleTextMessageReceived(InterceptedTextMessage message) {
+                return TextMessageReceivedAction.continueWith(message);
+            }
+
+            @Override
+            public TextMessageToBeSentAction handleTextMessageToBeSent(InterceptedTextMessage message) {
+                byte[] payload = message.payload().getBytes(StandardCharsets.UTF_8);
+                byte[] patched = patchWebSocketMessage(payload, message.direction(), url, message.annotations());
+                return patched == payload ? TextMessageToBeSentAction.continueWith(message)
+                        : TextMessageToBeSentAction.continueWith(new String(patched, StandardCharsets.UTF_8));
+            }
+
+            @Override
+            public BinaryMessageReceivedAction handleBinaryMessageReceived(InterceptedBinaryMessage message) {
+                return BinaryMessageReceivedAction.continueWith(message);
+            }
+
+            @Override
+            public BinaryMessageToBeSentAction handleBinaryMessageToBeSent(InterceptedBinaryMessage message) {
+                byte[] payload = message.payload().getBytes();
+                byte[] patched = patchWebSocketMessage(payload, message.direction(), url, message.annotations());
+                return patched == payload ? BinaryMessageToBeSentAction.continueWith(message)
+                        : BinaryMessageToBeSentAction.continueWith(ByteArray.byteArray(patched));
+            }
+        });
+    }
+
+    /** @return the patched frame, or {@code payload} itself (same reference) when nothing changed or it failed */
+    byte[] patchWebSocketMessage(byte[] payload, Direction direction, String url, Annotations annotations) {
+        boolean isRequest = direction == Direction.CLIENT_TO_SERVER;
+        try {
+            LogData logData = new LogData(ToolType.PROXY.toolName(), isRequest, "WS", url);
+            StringBuilder notes = new StringBuilder("modified by " + App.name);
+            byte[] patched = applyPatch(payload, url, isRequest, true, logData, notes);
+            if (Arrays.equals(patched, payload)) {
+                return payload;
+            }
+            annotations.setNotes(notes.toString());
+            return patched;
+        } catch (Exception e) {
+            api.logging().raiseErrorEvent("Error patching proxy WebSocket message: " + e.getMessage());
+            annotations.setNotes("Re:Encrypt error patching WebSocket message: " + e.getMessage());
+            return payload;
+        }
+    }
+
     byte[] applyPatch(byte[] content, String url, boolean isRequest, LogData logData, StringBuilder notes)
             throws Exception {
-        for (var pattern : reEncrypt.getConfig().getActivePatterns(isRequest)) {
+        return applyPatch(content, url, isRequest, false, logData, notes);
+    }
+
+    byte[] applyPatch(byte[] content, String url, boolean isRequest, boolean websocket, LogData logData,
+            StringBuilder notes) throws Exception {
+        for (var pattern : reEncrypt.getConfig().getActivePatterns(isRequest, websocket)) {
             if (!pattern.shouldPatchProxy(url, api))
                 continue;
             try {

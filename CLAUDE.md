@@ -28,13 +28,14 @@ Requires Java 21+ and Burp Suite v2024.x+ (target Montoya API `2025.8`).
 
 ## Architecture
 
-`App.initialize()` is the single wiring point. It constructs one `Config` and one `ReEncrypt`, then registers **five** integration surfaces — keep this list in mind when a behavior change must apply everywhere:
+`App.initialize()` is the single wiring point. It constructs one `Config` and one `ReEncrypt`, then registers **six** integration surfaces — keep this list in mind when a behavior change must apply everywhere:
 
 | Surface | Class | Role |
 |---|---|---|
 | Suite config tab | `ui.SettingsTab` | The "Re:Encrypt" tab; defines patterns + all settings |
 | Request/Response editor tabs | `ui.RequestTab` / `ui.ResponseTab` → `ui.RequestResponseTab` | Per-message custom editor (Repeater/Proxy): decrypts on display, re-encrypts on send |
-| Proxy patching | `ProxyHandler` | "Patch proxy": decrypt+re-encrypt in-flight for patterns with `patchProxy` on |
+| WebSocket editor tab | `ui.WebSocketTab` → `ui.RequestResponseTab` | Same tab on WebSocket messages; follows each frame's direction (client→server = request patterns) |
+| Proxy patching | `ProxyHandler` | "Patch proxy": decrypt+re-encrypt in-flight for patterns with `patchProxy` on — HTTP, and WebSocket frames via `handleWebSocketCreation` |
 | Intruder response decrypt | `IntruderHandler` (`HttpHandler`) | Decrypts Intruder responses so matches read against plaintext |
 | Intruder payload processor | `IntruderPayloadProcessor` | Encrypts each payload with the pattern named by `Config.getIntruderPattern()`; the Burp payload-processing rule is its only on/off switch |
 
@@ -42,18 +43,32 @@ Requires Java 21+ and Burp Suite v2024.x+ (target Montoya API `2025.8`).
 
 `ReEncrypt` is the orchestration brain shared by all surfaces. The central contract:
 
-- **Every capture regex must contain capturing group 1.** `searchPattern()` returns `matcher.start(1)/end(1)`; that span is the exact byte range extracted and later replaced. `PatternType.buildRegex()` generates these regexes (the group is the captured value) from friendly inputs (Header / URL param / JSON param / Whole Body / Custom Regex).
+- **Every capture regex must contain capturing group 1.** `searchPattern()` returns `matcher.start(1)/end(1)`; that span is the exact byte range extracted and later replaced. The bytes are matched as ISO-8859-1 so a char index *is* a byte index — decoding as UTF-8 shifts the splice past any multi-byte character. `PatternType.buildRegex()` generates these regexes (the group is the captured value) from friendly inputs (Header / URL param / JSON param / Whole Body / Custom Regex).
 - `searchAndDecrypt` → finds the ciphertext span, decrypts it (with cache fallback), optionally logs.
 - `encryptAndPatch` → re-encrypts plaintext and splices it back via `patchRequest` (raw byte array surgery, not Burp body APIs).
 - `matchReplace` → replaces a span without crypto (used to show plaintext in read-only views).
+
+### WebSockets
+
+A pattern is for HTTP **or** WebSocket traffic, never both: `CapturePattern.isWebSocket()` (JSON
+`isWebSocket`, default false, so everything written before WebSocket support stays HTTP). `isRequest` is
+still the direction — client → server for a frame — and the dialog presents the pair as one choice of four
+(HTTP request / HTTP response / WebSocket client → server / WebSocket server → client). Runtime surfaces
+filter through `Config.getActivePatterns(isRequest, websocket)`; the one-argument form is the HTTP view.
+A frame is matched as a bare payload, targeting runs against the upgrade request's URL, and text and binary
+frames go through the same byte path. For a WebSocket pattern the dropdown drops the HTTP-only capture
+types (`PatternType.isHttpOnly()`), and an import carrying one on a WebSocket pattern is rejected entry
+by entry. Whole Body shows as "Whole Message", and `CapturePattern.setWebSocket()` swaps its regex for one
+capturing the whole frame — the dialog, imports, auto-load and stored configs all go through it.
 
 ### Pattern model (`CapturePattern`)
 
 The unit of configuration. `Config` keeps **one ordered list** (`Config.getPatterns()`) holding both
 directions — `CapturePattern.isRequest()` says which half of the exchange a pattern applies to — so the
 settings table is a single list the user can reorder freely, request and response rows mixed. Runtime
-surfaces take the filtered views `getPatterns(boolean)` / `getActivePatterns(boolean)`, which preserve
-relative order, so matching behaviour is unchanged by where a pattern sits among the other kind.
+surfaces take the filtered view `getActivePatterns(isRequest)` (HTTP) or
+`getActivePatterns(isRequest, websocket)`, which preserve relative order, so matching behaviour is unchanged by where a pattern sits among the other kind. `getPatterns(boolean)` mixes HTTP and
+WebSocket patterns and is not for matching.
 Every mutator is indexed into that one list (`addPattern`, `editPattern(index, …)`, `removePattern`,
 `movePattern`, `clonePattern`). A pattern operates in one of two **mutually exclusive** modes, switched
 by `usesEngine()` (i.e. `engineId != null`):

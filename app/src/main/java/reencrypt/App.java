@@ -14,6 +14,7 @@ import burp.api.montoya.ui.editor.extension.HttpResponseEditorProvider;
 import reencrypt.ui.RequestTab;
 import reencrypt.ui.ResponseTab;
 import reencrypt.ui.SettingsTab;
+import reencrypt.ui.WebSocketTab;
 
 public class App implements BurpExtension {
     public static final String name = "Re:Encrypt";
@@ -44,8 +45,13 @@ public class App implements BurpExtension {
                         creationContext.toolSource().toolType());
             }
         });
-        api.proxy().registerRequestHandler(new ProxyHandler(api, reEncrypt));
-        api.proxy().registerResponseHandler(new ProxyHandler(api, reEncrypt));
+        api.userInterface().registerWebSocketMessageEditorProvider(creationContext -> new WebSocketTab(api,
+                reEncrypt, creationContext.editorMode() == EditorMode.READ_ONLY,
+                creationContext.toolSource().toolType()));
+        ProxyHandler proxyHandler = new ProxyHandler(api, reEncrypt);
+        api.proxy().registerRequestHandler(proxyHandler);
+        api.proxy().registerResponseHandler(proxyHandler);
+        api.proxy().registerWebSocketCreationHandler(proxyHandler);
         api.http().registerHttpHandler(new IntruderHandler(api, reEncrypt));
         api.intruder().registerPayloadProcessor(new IntruderPayloadProcessor(api, reEncrypt));
         api.userInterface().registerContextMenuItemsProvider(new AnalyzeContextMenuProvider(settingsTab));

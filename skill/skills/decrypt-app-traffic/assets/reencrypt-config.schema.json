@@ -50,6 +50,7 @@
         "urlTargetRegex": { "type": "string", "description": "empty = every URL" },
         "useProjectScope": { "type": "boolean", "default": false },
         "patchProxy": { "type": "boolean", "default": false },
+        "isWebSocket": { "type": "boolean", "default": false, "description": "WebSocket messages instead of HTTP; isRequest = client -> server" },
         "useCacheSystem": { "type": "boolean", "default": true },
         "saveToLog": { "type": "boolean", "default": true },
         "detectGarbage": { "type": "boolean", "default": true },

@@ -30,6 +30,12 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
+// Burp loads the jar on its bundled Java 21 runtime, and the shadow plugin's ASM rejects class files newer
+// than it knows - so emit Java 21 bytecode whatever JDK runs Gradle.
+tasks.withType<JavaCompile> {
+    options.release.set(21)
+}
+
 tasks.jar {
     // Disable the standard jar task, to avoid generating 2 jar files
     enabled = false

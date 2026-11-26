@@ -277,7 +277,7 @@ public class PatternIo {
             String target = p.usesProjectScope() ? "Project In-Scope"
                     : (p.getURLTargetRegex() == null || p.getURLTargetRegex().isEmpty() ? "Everything"
                             : p.getURLTargetRegex());
-            model.addRow(new Object[] { p.getName(), p.isRequest() ? "Request" : "Response", target,
+            model.addRow(new Object[] { p.getName(), p.locationDisplay(), target,
                     riskDisplay(p) });
         }
         JTable table = new JTable(model);

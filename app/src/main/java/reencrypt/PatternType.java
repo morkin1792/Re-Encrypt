@@ -21,6 +21,9 @@ public enum PatternType {
      * Get PatternType from display name (used in dropdown).
      */
     public static PatternType fromDisplayName(String displayName) {
+        if (WHOLE_MESSAGE.equals(displayName)) {
+            return WHOLE_BODY;
+        }
         for (PatternType type : values()) {
             if (type.displayName.equals(displayName)) {
                 return type;
@@ -49,15 +52,26 @@ public enum PatternType {
         }
     }
 
-    /**
-     * Get all display names for use in dropdown.
-     */
-    public static String[] getDisplayNames() {
-        PatternType[] types = values();
-        String[] names = new String[types.length];
-        for (int i = 0; i < types.length; i++) {
-            names[i] = types[i].displayName;
+    /** What Whole Body is called for a WebSocket pattern: a message has no body, the whole of it is captured. */
+    public static final String WHOLE_MESSAGE = "Whole Message";
+
+    /** Locations that only exist in an HTTP message, not in a WebSocket one. */
+    public boolean isHttpOnly() {
+        return this == HEADER || this == PARAMETER_URL_ENCODED;
+    }
+
+    public String getDisplayName(boolean websocket) {
+        return websocket && this == WHOLE_BODY ? WHOLE_MESSAGE : displayName;
+    }
+
+    /** Dropdown entries for an HTTP or a WebSocket pattern. */
+    public static String[] getDisplayNames(boolean websocket) {
+        java.util.List<String> names = new java.util.ArrayList<>();
+        for (PatternType type : values()) {
+            if (!websocket || !type.isHttpOnly()) {
+                names.add(type.getDisplayName(websocket));
+            }
         }
-        return names;
+        return names.toArray(new String[0]);
     }
 }

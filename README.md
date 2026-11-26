@@ -63,6 +63,15 @@ To confirm what was changed, use the dropdown next to *Original request* in Prox
 
 ![](./images/history_arrow.png)
 
+### 🔌 WebSockets
+
+When adding a pattern, choose **WebSocket client → server** or **WebSocket server → client** under *What will be captured?*. The *Target* is matched against the URL of the upgrade request.
+
+- The **Re:Encrypt** tab appears on WebSocket messages too (Proxy → WebSockets history, Repeater, Intercept), and edits in Repeater are re-encrypted on send.
+- **Patch proxy** rewrites frames in flight, in both directions.
+- **Whole Message** captures the entire message.
+- **Analyze ciphertext** is on the right-click menu of WebSocket messages too.
+
 ### 📤 Share a setup
 
 Export your patterns to a JSON file and import them anywhere. Useful for sending a working config to a teammate.
@@ -148,7 +157,8 @@ This extension originated from an idea by `Jodson`. Development was made possibl
     - detections
     - skill integration
 - teach SKILL to configure Re:Encrypt
-- websockets support (repeater, automatically patch proxy messages)
+- ~~websockets support (repeater, automatically patch proxy messages)~~
+- maybe: built-in WebSocket fuzzer (Burp's Intruder has no WebSocket support, in the UI or the Montoya API)
 - test intercept req and res
 - test on windows
 - submit extension to BApp Store
